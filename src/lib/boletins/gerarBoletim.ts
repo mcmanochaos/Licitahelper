@@ -1,0 +1,255 @@
+import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  alertasRegras,
+  boletimItens,
+  boletins,
+  documentos,
+  licitacoes,
+  type Boletim,
+  type BoletimSlot,
+  type CanalNotificacao,
+  type Licitacao,
+} from "@/db/schema";
+import { calcularStatusDocumento } from "@/lib/documentos/status";
+import { calcularScoreGoNoGo } from "@/lib/inteligencia/score";
+import { dispatchNotification } from "@/lib/notifications/dispatcher";
+import { getPerfilEmpresa } from "@/lib/perfil/queries";
+import { syncPncpPropostas } from "@/lib/pncp/sync";
+import { getOrganizationId } from "@/lib/tenant";
+
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+export function getSaoPauloDateAndSlot(date: Date = new Date()): {
+  dataReferencia: string;
+  slotAuto: BoletimSlot;
+} {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  const dataReferencia = `${get("year")}-${get("month")}-${get("day")}`;
+  const hour = Number(get("hour"));
+
+  let slotAuto: BoletimSlot = "09H";
+  if (hour >= 17) slotAuto = "18H";
+  else if (hour >= 12) slotAuto = "13H";
+  else slotAuto = "09H";
+
+  return { dataReferencia, slotAuto };
+}
+
+function matchesRegra(
+  lic: Licitacao,
+  regra: typeof alertasRegras.$inferSelect,
+  score: number,
+): boolean {
+  if (regra.scoreMinimo !== null && score < regra.scoreMinimo) return false;
+  if (regra.ufs.length > 0 && !regra.ufs.includes(lic.uf.toUpperCase())) {
+    return false;
+  }
+  if (
+    regra.modalidades.length > 0 &&
+    !regra.modalidades.includes(lic.modalidade)
+  ) {
+    return false;
+  }
+  const valorNum = lic.valorEstimado ? Number(lic.valorEstimado) : null;
+  if (
+    regra.valorMin !== null &&
+    valorNum !== null &&
+    valorNum < Number(regra.valorMin)
+  ) {
+    return false;
+  }
+  if (
+    regra.valorMax !== null &&
+    valorNum !== null &&
+    valorNum > Number(regra.valorMax)
+  ) {
+    return false;
+  }
+
+  const hay = normalize(
+    `${lic.objeto} ${lic.razaoSocialOrgao} ${lic.municipio ?? ""}`,
+  );
+  if (regra.palavrasInclusao.length > 0) {
+    const ok = regra.palavrasInclusao.some((t) => hay.includes(normalize(t)));
+    if (!ok) return false;
+  }
+  if (regra.palavrasExclusao.length > 0) {
+    const ex = regra.palavrasExclusao.some((t) => hay.includes(normalize(t)));
+    if (ex) return false;
+  }
+  return true;
+}
+
+export async function gerarBoletim(options: {
+  slot?: BoletimSlot;
+  skipExternalSync?: boolean;
+  organizationId?: string;
+} = {}): Promise<{ boletim: Boletim; warning: string | null }> {
+  const organizationId = options.organizationId ?? getOrganizationId();
+  const now = new Date();
+  const { dataReferencia, slotAuto } = getSaoPauloDateAndSlot(now);
+  const slot: BoletimSlot = options.slot ?? slotAuto;
+  let warning: string | null = null;
+
+  // 1. Sync incremental PNCP (tolerante a erro/offline)
+  if (!options.skipExternalSync) {
+    try {
+      await syncPncpPropostas({
+        modalidades: [6],
+        maxPages: 1,
+        tamanhoPagina: 20,
+      });
+    } catch (err) {
+      warning = `Sync PNCP indisponível (${
+        err instanceof Error ? err.message : "timeout"
+      }). Gerando boletim com a base local.`;
+    }
+  }
+
+  // 2. Busca licitações já enviadas em boletins anteriores deste workspace
+  const prevItems = await db
+    .select({ licitacaoId: boletimItens.licitacaoId })
+    .from(boletimItens)
+    .innerJoin(boletins, eq(boletimItens.boletimId, boletins.id))
+    .where(eq(boletins.organizationId, organizationId));
+
+  const alreadySentIds = Array.from(
+    new Set(prevItems.map((i) => i.licitacaoId)),
+  );
+
+  const candidates = await db
+    .select()
+    .from(licitacoes)
+    .where(
+      alreadySentIds.length > 0
+        ? notInArray(licitacoes.id, alreadySentIds)
+        : sql`true`,
+    )
+    .orderBy(desc(licitacoes.createdAt))
+    .limit(100);
+
+  // 3. Filtra pelas alertas_regras ativas (se não houver regras, traz até 15 recentes)
+  const [regrasAtivas, perfil, docRows] = await Promise.all([
+    db
+      .select()
+      .from(alertasRegras)
+      .where(
+        and(
+          eq(alertasRegras.organizationId, organizationId),
+          eq(alertasRegras.ativo, true),
+        ),
+      ),
+    getPerfilEmpresa(organizationId),
+    db
+      .select({ dataValidade: documentos.dataValidade })
+      .from(documentos)
+      .where(eq(documentos.organizationId, organizationId)),
+  ]);
+
+  let vencidos = 0;
+  let criticos = 0;
+  for (const d of docRows) {
+    const st = calcularStatusDocumento(d.dataValidade, now);
+    if (st.status === "VENCIDO") vencidos += 1;
+    if (st.status === "CRITICO") criticos += 1;
+  }
+
+  const selected: { licitacaoId: string; regraAlertaId: string | null }[] = [];
+  const usedCanais = new Set<CanalNotificacao>(["IN_APP"]);
+
+  if (regrasAtivas.length === 0) {
+    for (const lic of candidates.slice(0, 15)) {
+      selected.push({ licitacaoId: lic.id, regraAlertaId: null });
+    }
+  } else {
+    for (const lic of candidates) {
+      const score = calcularScoreGoNoGo(
+        lic,
+        perfil,
+        { vencidos, criticos },
+        now,
+      ).score;
+      const matched = regrasAtivas.find((r) => matchesRegra(lic, r, score));
+      if (matched) {
+        selected.push({ licitacaoId: lic.id, regraAlertaId: matched.id });
+        for (const c of matched.canais) {
+          usedCanais.add(c as CanalNotificacao);
+        }
+      }
+    }
+  }
+
+  // 4. Cria o registro de boletim + itens
+  const [boletim] = await db
+    .insert(boletins)
+    .values({
+      organizationId,
+      dataReferencia,
+      slot,
+      totalNovas: selected.length,
+      enviadoAt: selected.length > 0 ? now : null,
+    })
+    .returning();
+
+  if (selected.length > 0) {
+    await db
+      .insert(boletimItens)
+      .values(
+        selected.map((s) => ({
+          boletimId: boletim.id,
+          licitacaoId: s.licitacaoId,
+          regraAlertaId: s.regraAlertaId,
+          lido: false,
+          descartado: false,
+        })),
+      )
+      .onConflictDoNothing();
+
+    // 5. Dispara resumo consolidado nos canais ativos
+    const slotLabel = slot === "MANUAL" ? "Manual" : slot.toLowerCase();
+    await dispatchNotification(
+      {
+        organizationId,
+        tipo: "NOVA_LICITACAO",
+        titulo: `Boletim ${slotLabel} (${dataReferencia}): ${selected.length} nova(s)`,
+        mensagem: `Foram selecionadas ${selected.length} licitações novas ainda não enviadas. Clique para revisar na sua caixa de entrada.`,
+        linkInterno: `/boletim/${boletim.id}`,
+        chaveDedup: `boletim:${boletim.id}`,
+      },
+      Array.from(usedCanais),
+    );
+  }
+
+  if (regrasAtivas.length > 0 && selected.length > 0) {
+    const matchedRegraIds = Array.from(
+      new Set(
+        selected
+          .map((s) => s.regraAlertaId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (matchedRegraIds.length > 0) {
+      await db
+        .update(alertasRegras)
+        .set({ ultimoDisparoAt: now, updatedAt: now })
+        .where(inArray(alertasRegras.id, matchedRegraIds));
+    }
+  }
+
+  return { boletim, warning };
+}
