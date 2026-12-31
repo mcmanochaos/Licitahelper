@@ -4,6 +4,8 @@ import { itensLicitacao, licitacoes } from "@/db/schema";
 import { pncpFetchJson } from "./client";
 import { mapPncpItemToRow, parseNumeroControlePNCP } from "./mapper";
 import { pncpItemSchema } from "./types";
+import { chunkArray } from "@/lib/db-compat";
+import { IS_D1 } from "@/db/schema";
 
 export interface SyncItemsOptions {
   force?: boolean;
@@ -61,10 +63,10 @@ export async function syncLicitacaoItens(
     }
   }
 
-  if (rows.length > 0) {
+  for (const rowChunk of chunkArray(rows, IS_D1 ? 10 : Math.max(rows.length, 1))) {
     await db
       .insert(itensLicitacao)
-      .values(rows)
+      .values(rowChunk)
       .onConflictDoUpdate({
         target: [itensLicitacao.licitacaoId, itensLicitacao.numeroItem],
         set: {

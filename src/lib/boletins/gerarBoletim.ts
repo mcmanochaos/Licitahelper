@@ -22,6 +22,8 @@ import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
 import { syncPncp } from "@/lib/pncp/sync";
 import { syncOptionsAmbiente } from "@/lib/pncp/free-slice";
+import { chunkArray } from "@/lib/db-compat";
+import { IS_D1 } from "@/db/schema";
 import { getOrganizationId } from "@/lib/tenant";
 
 function normalize(text: string): string {
@@ -260,21 +262,23 @@ export async function gerarBoletim(options: {
     .returning();
 
   if (selected.length > 0) {
-    await db
-      .insert(boletimItens)
-      .values(
-        selected.map((s) => ({
+    for (const itemChunk of chunkArray(selected, IS_D1 ? 8 : selected.length)) {
+      await db
+        .insert(boletimItens)
+        .values(
+          itemChunk.map((s) => ({
           boletimId: boletim.id,
           licitacaoId: s.licitacao.id,
           regraAlertaId: s.regraAlertaId,
           familia: s.triagem.familia,
           motivos: [...s.triagem.motivos, ...s.triagem.alertas],
           relevancia: s.triagem.relevancia,
-          lido: false,
-          descartado: false,
-        })),
-      )
-      .onConflictDoNothing();
+            lido: false,
+            descartado: false,
+          })),
+        )
+        .onConflictDoNothing();
+    }
 
     const slotLabel = slot === "MANUAL" ? "Manual" : slot.toLowerCase();
     await dispatchNotification(

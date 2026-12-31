@@ -7,6 +7,8 @@ import {
   type NewLicitacao,
 } from "@/db/schema";
 import { DEFAULT_MODALIDADES_SYNC } from "@/lib/constants/pncp";
+import { chunkArray, D1_MAX_PARAMS } from "@/lib/db-compat";
+import { IS_D1 } from "@/db/schema";
 import { pncpFetchJson } from "./client";
 import { mapPncpContratacaoToRow } from "./mapper";
 import { syncLicitacaoItens } from "./sync-items";
@@ -148,18 +150,23 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
   const uniqueRows = Array.from(uniqueMap.values());
   const keys = uniqueRows.map((r) => r.numeroControlePNCP);
 
-  const existingRows = await db
-    .select({
-      id: licitacoes.id,
-      numeroControlePNCP: licitacoes.numeroControlePNCP,
-      status: licitacoes.status,
-      objeto: licitacoes.objeto,
-      valorEstimado: licitacoes.valorEstimado,
-      dataAberturaProposta: licitacoes.dataAberturaProposta,
-      dataEncerramentoProposta: licitacoes.dataEncerramentoProposta,
-    })
-    .from(licitacoes)
-    .where(inArray(licitacoes.numeroControlePNCP, keys));
+  const existingRows = [];
+  for (const keyChunk of chunkArray(keys, D1_MAX_PARAMS)) {
+    existingRows.push(
+      ...(await db
+        .select({
+          id: licitacoes.id,
+          numeroControlePNCP: licitacoes.numeroControlePNCP,
+          status: licitacoes.status,
+          objeto: licitacoes.objeto,
+          valorEstimado: licitacoes.valorEstimado,
+          dataAberturaProposta: licitacoes.dataAberturaProposta,
+          dataEncerramentoProposta: licitacoes.dataEncerramentoProposta,
+        })
+        .from(licitacoes)
+        .where(inArray(licitacoes.numeroControlePNCP, keyChunk))),
+    );
+  }
 
   const existingByKey = new Map(
     existingRows.map((e) => [e.numeroControlePNCP, e]),
@@ -195,11 +202,13 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
   }
 
   const agora = new Date();
-  const inserted = await db
-    .insert(licitacoes)
-    .values(
-      uniqueRows.map((r) => ({ ...r, ultimaVezVistoEm: agora })),
-    )
+  // D1: máx. 100 parâmetros/query -> 3 linhas por insert (24 colunas).
+  const inserted: { id: string; numeroControlePNCP: string }[] = [];
+  for (const rowChunk of chunkArray(uniqueRows, IS_D1 ? 3 : uniqueRows.length)) {
+    inserted.push(
+      ...(await db
+        .insert(licitacoes)
+        .values(rowChunk.map((r) => ({ ...r, ultimaVezVistoEm: agora })))
     .onConflictDoUpdate({
       target: licitacoes.numeroControlePNCP,
       set: {
@@ -225,10 +234,12 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
         updatedAt: agora,
       },
     })
-    .returning({
-      id: licitacoes.id,
-      numeroControlePNCP: licitacoes.numeroControlePNCP,
-    });
+        .returning({
+          id: licitacoes.id,
+          numeroControlePNCP: licitacoes.numeroControlePNCP,
+        })),
+    );
+  }
 
   const novasIds = inserted
     .filter((r) => !existingByKey.has(r.numeroControlePNCP))

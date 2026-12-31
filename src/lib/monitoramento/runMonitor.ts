@@ -19,6 +19,7 @@ import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
 import { syncPncp } from "@/lib/pncp/sync";
 import { syncOptionsAmbiente } from "@/lib/pncp/free-slice";
+import { chunkArray, D1_MAX_PARAMS } from "@/lib/db-compat";
 import type { LicitacaoAlteracao } from "@/lib/pncp/types";
 import { getOrganizationId } from "@/lib/tenant";
 
@@ -144,18 +145,23 @@ export async function runMonitor(options: {
   try {
     if (alteracoesDetectadas.length > 0) {
       const changedIds = alteracoesDetectadas.map((a) => a.licitacaoId);
-      const opsNoKanban = await db
-        .select({
-          opId: oportunidades.id,
-          licitacaoId: oportunidades.licitacaoId,
-        })
-        .from(oportunidades)
-        .where(
-          and(
-            eq(oportunidades.organizationId, organizationId),
-            inArray(oportunidades.licitacaoId, changedIds),
-          ),
+      const opsNoKanban = [];
+      for (const idChunk of chunkArray(changedIds, D1_MAX_PARAMS)) {
+        opsNoKanban.push(
+          ...(await db
+            .select({
+              opId: oportunidades.id,
+              licitacaoId: oportunidades.licitacaoId,
+            })
+            .from(oportunidades)
+            .where(
+              and(
+                eq(oportunidades.organizationId, organizationId),
+                inArray(oportunidades.licitacaoId, idChunk),
+              ),
+            )),
         );
+      }
       const opByLic = new Map(opsNoKanban.map((o) => [o.licitacaoId, o.opId]));
 
       for (const alt of alteracoesDetectadas) {
@@ -200,10 +206,16 @@ export async function runMonitor(options: {
     const candidatas =
       novasIdsSync !== null
         ? novasIdsSync.length > 0
-          ? await db
-              .select()
-              .from(licitacoes)
-              .where(inArray(licitacoes.id, novasIdsSync))
+          ? (
+              await Promise.all(
+                chunkArray(novasIdsSync, D1_MAX_PARAMS).map((idChunk) =>
+                  db
+                    .select()
+                    .from(licitacoes)
+                    .where(inArray(licitacoes.id, idChunk)),
+                ),
+              )
+            ).flat()
           : []
         : await db
             .select()
