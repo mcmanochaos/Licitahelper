@@ -38,7 +38,7 @@ export default async function PainelPage() {
     countChatNaoLidas(orgId),
     listDocumentosComStatus({}, orgId),
     db
-      .select({ favoritasAtivas: sql<number>`count(*)::int` })
+      .select({ favoritasAtivas: sql<number>`cast(count(*) as integer)` })
       .from(oportunidades)
       .where(
         and(

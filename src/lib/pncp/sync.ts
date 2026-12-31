@@ -222,7 +222,7 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
         modoDisputa: sql`excluded.modo_disputa`,
         srp: sql`excluded.srp`,
         ultimaVezVistoEm: sql`excluded.ultima_vez_visto_em`,
-        updatedAt: sql`now()`,
+        updatedAt: agora,
       },
     })
     .returning({

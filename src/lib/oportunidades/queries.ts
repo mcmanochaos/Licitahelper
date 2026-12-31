@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
-import { db } from "@/db";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { ilikeCompat } from "@/lib/db-compat";
+import { db, getDbDriver } from "@/db";
 import {
   documentos,
   licitacoes,
@@ -127,10 +128,10 @@ export async function listOportunidades(
   if (filter.q && filter.q.trim().length > 0) {
     const pattern = `%${filter.q.trim()}%`;
     const searchCond = or(
-      ilike(licitacoes.razaoSocialOrgao, pattern),
-      ilike(licitacoes.objeto, pattern),
-      ilike(licitacoes.numeroControlePNCP, pattern),
-      ilike(oportunidades.responsavel, pattern),
+      ilikeCompat(licitacoes.razaoSocialOrgao, pattern),
+      ilikeCompat(licitacoes.objeto, pattern),
+      ilikeCompat(licitacoes.numeroControlePNCP, pattern),
+      ilikeCompat(oportunidades.responsavel, pattern),
     );
     if (searchCond) conditions.push(searchCond);
   }
@@ -154,7 +155,7 @@ export async function listOportunidades(
       db
         .select({
           oportunidadeId: oportunidadeNotas.oportunidadeId,
-          total: sql<number>`count(*)::int`,
+          total: sql<number>`cast(count(*) as integer)`,
         })
         .from(oportunidadeNotas)
         .where(inArray(oportunidadeNotas.oportunidadeId, opIds))
@@ -162,7 +163,7 @@ export async function listOportunidades(
       db
         .select({
           oportunidadeId: oportunidadeEventos.oportunidadeId,
-          total: sql<number>`count(*)::int`,
+          total: sql<number>`cast(count(*) as integer)`,
         })
         .from(oportunidadeEventos)
         .where(inArray(oportunidadeEventos.oportunidadeId, opIds))
@@ -170,8 +171,8 @@ export async function listOportunidades(
       db
         .select({
           oportunidadeId: oportunidadeDocumentos.oportunidadeId,
-          total: sql<number>`count(*)::int`,
-          prontos: sql<number>`count(*) filter (where ${oportunidadeDocumentos.status} in ('ANEXADO', 'NAO_APLICAVEL'))::int`,
+          total: sql<number>`cast(count(*) as integer)`,
+          prontos: sql<number>`cast(count(*) filter (where ${oportunidadeDocumentos.status} in ('ANEXADO', 'NAO_APLICAVEL')) as integer)`,
         })
         .from(oportunidadeDocumentos)
         .where(inArray(oportunidadeDocumentos.oportunidadeId, opIds))
@@ -401,7 +402,7 @@ export async function ensureOportunidade(
 
   const targetStatus = input.status ?? "TRIAGEM";
   const [{ maxOrdem }] = await db
-    .select({ maxOrdem: sql<number>`coalesce(max(${oportunidades.ordem}), -1)::int` })
+    .select({ maxOrdem: sql<number>`cast(coalesce(max(${oportunidades.ordem}), -1) as integer)` })
     .from(oportunidades)
     .where(
       and(
@@ -435,7 +436,7 @@ export async function reorderOportunidades(
   },
   organizationId: string = getOrganizationId(),
 ): Promise<void> {
-  await db.transaction(async (tx) => {
+  const executar = async (tx: typeof db) => {
     const now = new Date();
     const shouldSaveMotivo =
       payload.targetStatus === "PERDIDA" || payload.targetStatus === "DESCARTADA";
@@ -468,5 +469,11 @@ export async function reorderOportunidades(
           );
       }
     }
-  });
+  };
+  // D1 não tem transação interativa: updates sequenciais (idempotentes).
+  if (getDbDriver() === "d1") {
+    await executar(db);
+  } else {
+    await db.transaction(async (tx) => executar(tx as unknown as typeof db));
+  }
 }

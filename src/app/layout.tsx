@@ -55,7 +55,7 @@ export default async function RootLayout({
 
   try {
     const [{ total }] = await db
-      .select({ total: sql<number>`count(*)::int` })
+      .select({ total: sql<number>`cast(count(*) as integer)` })
       .from(notificacoes)
       .where(
         and(eq(notificacoes.organizationId, orgId), eq(notificacoes.lida, false)),

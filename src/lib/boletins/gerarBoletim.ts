@@ -21,6 +21,7 @@ import {
 import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
 import { syncPncp } from "@/lib/pncp/sync";
+import { syncOptionsAmbiente } from "@/lib/pncp/free-slice";
 import { getOrganizationId } from "@/lib/tenant";
 
 function normalize(text: string): string {
@@ -164,7 +165,7 @@ export async function gerarBoletim(options: {
   // 1. Varredura PNCP confiável (janela incremental desde o checkpoint).
   if (!options.skipExternalSync) {
     try {
-      const sync = await syncPncp({ tipo: "CRON" });
+      const sync = await syncPncp({ tipo: "CRON", ...syncOptionsAmbiente() });
       if (!sync.coberturaCompleta) {
         warning = `Varredura PNCP parcial (${sync.registrosRecebidos}/${sync.totalEsperado} registros). Boletim gerado com o que entrou; a próxima varredura retoma do checkpoint.`;
       }

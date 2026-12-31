@@ -18,6 +18,7 @@ import { triarLicitacao } from "@/lib/inteligencia/triagem";
 import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
 import { syncPncp } from "@/lib/pncp/sync";
+import { syncOptionsAmbiente } from "@/lib/pncp/free-slice";
 import type { LicitacaoAlteracao } from "@/lib/pncp/types";
 import { getOrganizationId } from "@/lib/tenant";
 
@@ -102,7 +103,7 @@ export async function runMonitor(options: {
   // paginação até o fim, cobertura gravada em execucoes_sync).
   if (!options.skipExternalSync) {
     try {
-      const syncSummary = await syncPncp({ tipo: options.tipo });
+      const syncSummary = await syncPncp({ tipo: options.tipo, ...syncOptionsAmbiente() });
       novasLicitacoes = syncSummary.novasLicitacoes;
       licitacoesAtualizadas = syncSummary.licitacoesAtualizadas;
       alteracoesDetectadas = syncSummary.alteracoes;

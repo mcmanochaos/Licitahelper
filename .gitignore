@@ -21,3 +21,7 @@ pnpm-debug.log*
 .DS_Store
 *.tsbuildinfo
 Microsoft/
+.open-next
+.wrangler
+.dev.vars
+.dev.vars.*

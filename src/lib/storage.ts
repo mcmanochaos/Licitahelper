@@ -98,6 +98,95 @@ export class LocalDiskStorageProvider implements StorageProvider {
   }
 }
 
+/**
+ * Cofre no D1 (produção Cloudflare, R2 não habilitado): arquivo fatiado
+ * em base64 na tabela documento_chunks. Limite prático: arquivos de
+ * certidão (PDFs pequenos). Para arquivos grandes, habilitar R2 depois.
+ */
+const D1_CHUNK_BYTES = 256 * 1024;
+
+interface D1Like {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      run(): Promise<unknown>;
+      all<T>(): Promise<{ results: T[] }>;
+    };
+  };
+}
+
+function getD1(): D1Like {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { getCloudflareContext } = require("@opennextjs/cloudflare");
+  const env = getCloudflareContext().env as { DB?: D1Like };
+  if (!env.DB) throw new Error("Binding D1 'DB' não configurado no Worker.");
+  return env.DB;
+}
+
+export class D1ChunkStorageProvider implements StorageProvider {
+  async upload(input: StorageUploadInput): Promise<StorageUploadResult> {
+    const orgFolder = sanitizeFileName(input.organizationId || "default");
+    const safeFileName = sanitizeFileName(input.fileName);
+    const key = `${orgFolder}/${crypto.randomUUID()}-${safeFileName}`;
+    const d1 = getD1();
+    const totalChunks = Math.max(
+      1,
+      Math.ceil(input.buffer.length / D1_CHUNK_BYTES),
+    );
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = input.buffer.subarray(
+        i * D1_CHUNK_BYTES,
+        (i + 1) * D1_CHUNK_BYTES,
+      );
+      await d1
+        .prepare(
+          "INSERT INTO documento_chunks (id, storage_key, chunk_index, data_base64, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(
+          crypto.randomUUID(),
+          key,
+          i,
+          slice.toString("base64"),
+          Date.now(),
+        )
+        .run();
+    }
+    return { key, url: `d1://${key}` };
+  }
+
+  async getBuffer(key: string): Promise<Buffer> {
+    const cleanKey = key.startsWith("d1://") ? key.slice("d1://".length) : key;
+    const { results } = await getD1()
+      .prepare(
+        "SELECT data_base64 FROM documento_chunks WHERE storage_key = ? ORDER BY chunk_index ASC",
+      )
+      .bind(cleanKey)
+      .all<{ data_base64: string }>();
+    if (results.length === 0) {
+      throw new Error("Arquivo não encontrado no cofre D1.");
+    }
+    return Buffer.concat(
+      results.map((r) => Buffer.from(r.data_base64, "base64")),
+    );
+  }
+
+  async getStream(
+    key: string,
+  ): Promise<{ stream: NodeJS.ReadableStream; size?: number }> {
+    const buffer = await this.getBuffer(key);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Readable } = require("node:stream");
+    return { stream: Readable.from(buffer), size: buffer.length };
+  }
+
+  async delete(key: string): Promise<void> {
+    const cleanKey = key.startsWith("d1://") ? key.slice("d1://".length) : key;
+    await getD1()
+      .prepare("DELETE FROM documento_chunks WHERE storage_key = ?")
+      .bind(cleanKey)
+      .run();
+  }
+}
+
 let cachedProvider: StorageProvider | null = null;
 
 /**
@@ -110,6 +199,9 @@ export function getStorageProvider(): StorageProvider {
   const driver = (process.env.STORAGE_DRIVER ?? "local").toLowerCase();
 
   switch (driver) {
+    case "d1":
+      cachedProvider = new D1ChunkStorageProvider();
+      return cachedProvider;
     case "local":
     default:
       cachedProvider = new LocalDiskStorageProvider();

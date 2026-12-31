@@ -4,7 +4,6 @@ import {
   desc,
   eq,
   gte,
-  ilike,
   inArray,
   lte,
   not,
@@ -12,6 +11,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { ilikeCompat } from "@/lib/db-compat";
 import { db } from "@/db";
 import {
   documentos,
@@ -95,10 +95,10 @@ export async function searchLicitacoes(
     const groupOrs = allOrTerms.map((term) => {
       const pattern = `%${term}%`;
       return or(
-        ilike(licitacoes.objeto, pattern),
-        ilike(licitacoes.razaoSocialOrgao, pattern),
-        ilike(licitacoes.municipio, pattern),
-        ilike(licitacoes.numeroControlePNCP, pattern),
+        ilikeCompat(licitacoes.objeto, pattern),
+        ilikeCompat(licitacoes.razaoSocialOrgao, pattern),
+        ilikeCompat(licitacoes.municipio, pattern),
+        ilikeCompat(licitacoes.numeroControlePNCP, pattern),
       );
     });
     const combined = or(...groupOrs.filter((c): c is SQL => Boolean(c)));
@@ -107,10 +107,10 @@ export async function searchLicitacoes(
     for (const term of includeTerms) {
       const pattern = `%${term}%`;
       const cond = or(
-        ilike(licitacoes.objeto, pattern),
-        ilike(licitacoes.razaoSocialOrgao, pattern),
-        ilike(licitacoes.municipio, pattern),
-        ilike(licitacoes.numeroControlePNCP, pattern),
+        ilikeCompat(licitacoes.objeto, pattern),
+        ilikeCompat(licitacoes.razaoSocialOrgao, pattern),
+        ilikeCompat(licitacoes.municipio, pattern),
+        ilikeCompat(licitacoes.numeroControlePNCP, pattern),
       );
       if (cond) conditions.push(cond);
     }
@@ -118,7 +118,7 @@ export async function searchLicitacoes(
 
   for (const term of excludeTerms) {
     const pattern = `%${term}%`;
-    conditions.push(not(ilike(licitacoes.objeto, pattern)));
+    conditions.push(not(ilikeCompat(licitacoes.objeto, pattern)));
   }
 
   if (filters.ufs.length > 0) {
@@ -145,13 +145,13 @@ export async function searchLicitacoes(
 
   if (filters.valorMin !== undefined) {
     conditions.push(
-      gte(licitacoes.valorEstimado, filters.valorMin.toFixed(2)),
+      sql`cast(${licitacoes.valorEstimado} as numeric) >= ${filters.valorMin}`,
     );
   }
 
   if (filters.valorMax !== undefined) {
     conditions.push(
-      lte(licitacoes.valorEstimado, filters.valorMax.toFixed(2)),
+      sql`cast(${licitacoes.valorEstimado} as numeric) <= ${filters.valorMax}`,
     );
   }
 
@@ -167,13 +167,13 @@ export async function searchLicitacoes(
       break;
     case "maior_valor":
       orderByClauses = [
-        sql`${licitacoes.valorEstimado} DESC NULLS LAST`,
+        sql`cast(${licitacoes.valorEstimado} as numeric) DESC NULLS LAST`,
         asc(licitacoes.dataEncerramentoProposta),
       ];
       break;
     case "menor_valor":
       orderByClauses = [
-        sql`${licitacoes.valorEstimado} ASC NULLS LAST`,
+        sql`cast(${licitacoes.valorEstimado} as numeric) ASC NULLS LAST`,
         asc(licitacoes.dataEncerramentoProposta),
       ];
       break;
@@ -187,7 +187,7 @@ export async function searchLicitacoes(
   }
 
   const [{ count }] = await db
-    .select({ count: sql<number>`count(*)::int` })
+    .select({ count: sql<number>`cast(count(*) as integer)` })
     .from(licitacoes)
     .where(whereClause);
 

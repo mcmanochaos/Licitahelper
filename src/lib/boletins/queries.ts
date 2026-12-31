@@ -54,7 +54,7 @@ export async function countBoletimNaoLidos(
   organizationId: string = getOrganizationId(),
 ): Promise<number> {
   const [{ total }] = await db
-    .select({ total: sql<number>`count(*)::int` })
+    .select({ total: sql<number>`cast(count(*) as integer)` })
     .from(boletimItens)
     .innerJoin(boletins, eq(boletimItens.boletimId, boletins.id))
     .where(
@@ -73,7 +73,7 @@ export async function listBoletinsResumo(
   const rows = await db
     .select({
       boletim: boletins,
-      naoLidas: sql<number>`count(*) filter (where ${boletimItens.lido} = false and ${boletimItens.descartado} = false)::int`,
+      naoLidas: sql<number>`cast(count(*) filter (where ${boletimItens.lido} = false and ${boletimItens.descartado} = false) as integer)`,
     })
     .from(boletins)
     .leftJoin(boletimItens, eq(boletimItens.boletimId, boletins.id))

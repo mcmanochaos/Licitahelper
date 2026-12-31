@@ -4,8 +4,9 @@ Portal pessoal de inteligência de licitações da PrimeUp: varre o PNCP
 (Portal Nacional de Contratações Públicas), tria pelas regras reais da
 PrimeUp e entrega boletim, Kanban, agenda, cofre de certidões e alertas.
 
-Roda **local, só no seu computador** — sem login e sem publicação.
-Não exponha o link na internet nesta fase: ainda não há autenticação.
+Roda **local no seu computador** e também **online na Cloudflare**
+(https://licitahelper.manochaos.workers.dev), protegido por senha
+(`APP_PASSWORD`). Sem a senha configurada, a versão online fica bloqueada.
 
 ## Como rodar no seu PC (Windows)
 
@@ -118,10 +119,33 @@ checkpoint/cobertura, análise de edital e perguntas com IA (precisa de
 `GEMINI_API_KEY` no `.env`), central de chat do pregoeiro (captura
 automática ainda não ligada).
 
-Próximos passos planejados: rotina automática agendada (sync + boletins
-nos horários definidos), validação do Kanban/documentos com uso real,
-IA de edital validada com casos conhecidos e, por último, chat do
-pregoeiro com fonte real. Publicação online só depois de login, banco e
-storage de produção.
+Próximos passos planejados: validação do Kanban/documentos com uso real,
+IA de edital validada com casos conhecidos, chat do pregoeiro com fonte
+real e **multi-fonte** (ver abaixo).
+
+## Produção (Cloudflare, plano Free)
+
+- URL: https://licitahelper.manochaos.workers.dev — entra com a senha
+  definida no segredo `APP_PASSWORD` do Worker.
+- Stack: Next.js via OpenNext em Workers, banco D1 (`licitahelper-db`),
+  cofre de documentos fatiado no próprio D1 (R2 não habilitado).
+- Cron: boletins 09h/13h/18h (America/Sao_Paulo) e monitor PNCP de hora
+  em hora, **fatiado por grupo de modalidades em rotação** para caber no
+  Free (10ms de CPU e 50 subrequisições por invocação). Cobertura parcial
+  fica registrada em `execucoes_sync` e visível em Configurações /
+  `GET /api/sync/saude`; a varredura completa continua sendo a local.
+- Atualizar: `npm run deploy` (build OpenNext + Wrangler; exige
+  `wrangler login`). Migrações D1 em `migrations-d1/`
+  (`npm run db:migrate:d1`).
+- Trocar a senha: painel Cloudflare > Workers > licitahelper > Settings >
+  Variables and Secrets > `APP_PASSWORD`.
+
+## Multi-fonte (requisito futuro, registrado em 31/12/2026)
+
+O Conlicitação não puxa só do PNCP: ele varre diversos sites/portais.
+Hoje o Licitahelper ingere só o PNCP. Para competir, um passo próprio
+depois do deploy deve adicionar outras fontes (portais de compras,
+diários oficiais, sites de órgãos), reaproveitando a mesma triagem
+PrimeUp, dedupe e boletim. Não implementado ainda.
 
 Detalhes técnicos em [SPEC.md](SPEC.md).

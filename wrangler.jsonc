@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": ".open-next/assets"
+  },
+  "compatibility_date": "2026-12-23",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "2c974d67-1241-4d90-b635-9f1925accc75",
+      "database_name": "licitahelper-db",
+      "migrations_dir": "migrations-d1"
+    }
+  ],
+  "main": "./worker-entry.ts",
+  "name": "licitahelper",
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": [
+      "0 12 * * *",
+      "0 16 * * *",
+      "0 21 * * *",
+      "30 * * * *"
+    ]
+  },
+  "vars": {
+    "DB_DRIVER": "d1",
+    "GEMINI_MODEL": "gemini-2.5-flash",
+    "NEXT_PUBLIC_DB_DRIVER": "d1",
+    "PNCP_RATE_LIMIT_MS": "400",
+    "STORAGE_DRIVER": "d1"
+  }
+}

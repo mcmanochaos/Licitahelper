@@ -41,11 +41,11 @@ export async function getSaudeSync(): Promise<SaudeSync> {
   const checkpoints = await getCheckpointsPncp();
 
   const [{ totalPncp }] = await db
-    .select({ totalPncp: sql<number>`count(*)::int` })
+    .select({ totalPncp: sql<number>`cast(count(*) as integer)` })
     .from(licitacoes)
     .where(eq(licitacoes.origem, "PNCP"));
   const [{ totalSeed }] = await db
-    .select({ totalSeed: sql<number>`count(*)::int` })
+    .select({ totalSeed: sql<number>`cast(count(*) as integer)` })
     .from(licitacoes)
     .where(eq(licitacoes.origem, "SEED_EXEMPLO"));
 

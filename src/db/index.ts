@@ -1,16 +1,15 @@
-import fs from "node:fs";
-import path from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
-import { drizzle as drizzlePostgres, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
-import * as schema from "./schema";
+import type { PGlite } from "@electric-sql/pglite";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type postgres from "postgres";
+import * as schema from "./schema-pg";
+import * as sqliteSchema from "./schema-sqlite";
+import { IS_D1 } from "./schema";
 
 export type AppDb = PostgresJsDatabase<typeof schema>;
 
 type DbState = {
   db: AppDb;
-  driver: "pglite" | "postgres";
+  driver: "pglite" | "postgres" | "d1";
   pglite?: PGlite;
   pgClient?: ReturnType<typeof postgres>;
 };
@@ -20,11 +19,35 @@ const globalForDb = globalThis as unknown as {
 };
 
 function createDbState(): DbState {
+  if (IS_D1) {
+    // Cloudflare Workers: binding D1 via contexto do OpenNext.
+    // Import dinâmico via require para não carregar fora do Workers.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getCloudflareContext } = require("@opennextjs/cloudflare");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { drizzle: drizzleD1 } = require("drizzle-orm/d1");
+    const env = getCloudflareContext().env as { DB?: unknown };
+    if (!env.DB) {
+      throw new Error("Binding D1 'DB' não configurado no Worker.");
+    }
+    const db = drizzleD1(env.DB, { schema: sqliteSchema }) as unknown as AppDb;
+    return { db, driver: "d1" };
+  }
+
   const url =
     process.env.DATABASE_URL ??
     "postgresql://licitacao:licitacao@localhost:5432/licitahelper";
 
   if (url.startsWith("pglite://")) {
+    // Lazy: PGlite (WASM) não entra no caminho do Worker/D1.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require("node:fs");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require("node:path");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { PGlite } = require("@electric-sql/pglite");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { drizzle: drizzlePglite } = require("drizzle-orm/pglite");
     const rawPath = url.slice("pglite://".length);
     const dataDir =
       rawPath === ":memory:" || rawPath === ""
@@ -40,6 +63,10 @@ function createDbState(): DbState {
     return { db, driver: "pglite", pglite };
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const postgres = require("postgres").default;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { drizzle: drizzlePostgres } = require("drizzle-orm/postgres-js");
   const pgClient = postgres(url, {
     max: process.env.NODE_ENV === "production" ? 10 : 5,
     idle_timeout: 20,
@@ -63,7 +90,7 @@ export const db: AppDb = new Proxy({} as AppDb, {
   },
 });
 
-export function getDbDriver(): "pglite" | "postgres" {
+export function getDbDriver(): "pglite" | "postgres" | "d1" {
   return getDbState().driver;
 }
 

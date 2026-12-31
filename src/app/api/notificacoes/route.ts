@@ -15,7 +15,7 @@ export async function GET() {
         .orderBy(desc(notificacoes.createdAt))
         .limit(20),
       db
-        .select({ unreadCount: sql<number>`count(*)::int` })
+        .select({ unreadCount: sql<number>`cast(count(*) as integer)` })
         .from(notificacoes)
         .where(
           and(

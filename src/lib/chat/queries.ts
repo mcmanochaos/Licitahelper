@@ -33,7 +33,7 @@ export async function countChatNaoLidas(
   organizationId: string = getOrganizationId(),
 ): Promise<number> {
   const [{ total }] = await db
-    .select({ total: sql<number>`count(*)::int` })
+    .select({ total: sql<number>`cast(count(*) as integer)` })
     .from(chatMensagens)
     .innerJoin(
       chatMonitoramentos,
@@ -55,10 +55,10 @@ export async function listChatMonitoramentos(
     .select({
       mon: chatMonitoramentos,
       lic: licitacoes,
-      naoLidas: sql<number>`count(${chatMensagens.id}) filter (where ${chatMensagens.lida} = false)::int`,
-      criticasNaoLidas: sql<number>`count(${chatMensagens.id}) filter (where ${chatMensagens.lida} = false and ${chatMensagens.critica} = true)::int`,
-      totalMensagens: sql<number>`count(${chatMensagens.id})::int`,
-      ultimaMensagemEm: sql<string | null>`max(${chatMensagens.enviadaEm})::text`,
+      naoLidas: sql<number>`cast(count(${chatMensagens.id}) filter (where ${chatMensagens.lida} = false) as integer)`,
+      criticasNaoLidas: sql<number>`cast(count(${chatMensagens.id}) filter (where ${chatMensagens.lida} = false and ${chatMensagens.critica} = true) as integer)`,
+      totalMensagens: sql<number>`cast(count(${chatMensagens.id}) as integer)`,
+      ultimaMensagemEm: sql<string | null>`cast(max(${chatMensagens.enviadaEm}) as text)`,
     })
     .from(chatMonitoramentos)
     .innerJoin(
@@ -90,7 +90,11 @@ export async function listChatMonitoramentos(
     naoLidas: Number(r.naoLidas ?? 0),
     criticasNaoLidas: Number(r.criticasNaoLidas ?? 0),
     totalMensagens: Number(r.totalMensagens ?? 0),
-    ultimaMensagemEm: r.ultimaMensagemEm ?? null,
+    ultimaMensagemEm: r.ultimaMensagemEm
+        ? /^\d+$/.test(r.ultimaMensagemEm)
+          ? new Date(Number(r.ultimaMensagemEm)).toISOString()
+          : r.ultimaMensagemEm
+        : null,
   }));
 
   // Ordena: críticas não lidas -> não lidas -> última mensagem mais recente
