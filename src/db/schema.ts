@@ -154,6 +154,10 @@ export const licitacoes = pgTable(
     itensSincronizadosEm: timestamp("itens_sincronizados_em", {
       withTimezone: true,
     }),
+    // Última varredura PNCP (publicação ou atualização) que viu este registro.
+    ultimaVezVistoEm: timestamp("ultima_vez_visto_em", {
+      withTimezone: true,
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -545,6 +549,18 @@ export const notificacoes = pgTable(
   ],
 );
 
+export interface DetalheModalidadeSync {
+  codigoModalidade: number;
+  endpoint: "publicacao" | "atualizacao";
+  janelaInicio: string;
+  janelaFim: string;
+  paginasLidas: number;
+  totalEsperado: number;
+  totalRecebido: number;
+  completa: boolean;
+  erro: string | null;
+}
+
 export const execucoesSync = pgTable(
   "execucoes_sync",
   {
@@ -557,6 +573,20 @@ export const execucoesSync = pgTable(
       .default(0),
     alertasGerados: integer("alertas_gerados").notNull().default(0),
     erroDetalhe: text("erro_detalhe"),
+    // Cobertura da varredura PNCP (prova do que foi varrido).
+    janelaInicio: date("janela_inicio"),
+    janelaFim: date("janela_fim"),
+    modalidades: integer("modalidades").array().notNull().default([]),
+    paginasLidas: integer("paginas_lidas").notNull().default(0),
+    totalEsperado: integer("total_esperado").notNull().default(0),
+    totalRecebido: integer("total_recebido").notNull().default(0),
+    coberturaCompleta: boolean("cobertura_completa")
+      .notNull()
+      .default(false),
+    detalheModalidades: jsonb("detalhe_modalidades")
+      .$type<DetalheModalidadeSync[]>()
+      .notNull()
+      .default([]),
     iniciadoAt: timestamp("iniciado_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -602,6 +632,10 @@ export const boletimItens = pgTable(
     regraAlertaId: uuid("regra_alerta_id").references(() => alertasRegras.id, {
       onDelete: "set null",
     }),
+    // Triagem PrimeUp: por que este item entrou no boletim.
+    familia: text("familia"),
+    motivos: jsonb("motivos").$type<string[]>().notNull().default([]),
+    relevancia: integer("relevancia").notNull().default(0),
     lido: boolean("lido").notNull().default(false),
     descartado: boolean("descartado").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })

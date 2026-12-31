@@ -7,18 +7,23 @@ export interface PncpFetchOptions {
 }
 
 let lastRequestAt = 0;
+let rateLimitQueue: Promise<void> = Promise.resolve();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function enforceRateLimit(rateLimitMs: number): Promise<void> {
-  const now = Date.now();
-  const elapsed = now - lastRequestAt;
-  if (elapsed < rateLimitMs) {
-    await sleep(rateLimitMs - elapsed);
-  }
-  lastRequestAt = Date.now();
+/** Rate limit global, seguro com chamadas concorrentes (fila serializada). */
+function enforceRateLimit(rateLimitMs: number): Promise<void> {
+  const turn = rateLimitQueue.then(async () => {
+    const elapsed = Date.now() - lastRequestAt;
+    if (elapsed < rateLimitMs) {
+      await sleep(rateLimitMs - elapsed);
+    }
+    lastRequestAt = Date.now();
+  });
+  rateLimitQueue = turn.catch(() => undefined);
+  return turn;
 }
 
 function parseRetryAfterMs(headerValue: string | null): number | null {

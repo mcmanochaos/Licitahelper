@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, notInArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   alertasRegras,
@@ -13,9 +13,14 @@ import {
 } from "@/db/schema";
 import { calcularStatusDocumento } from "@/lib/documentos/status";
 import { calcularScoreGoNoGo } from "@/lib/inteligencia/score";
+import {
+  ordenarPorRelevanciaPrazo,
+  triarLicitacao,
+  type ResultadoTriagem,
+} from "@/lib/inteligencia/triagem";
 import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
-import { syncPncpPropostas } from "@/lib/pncp/sync";
+import { syncPncp } from "@/lib/pncp/sync";
 import { getOrganizationId } from "@/lib/tenant";
 
 function normalize(text: string): string {
@@ -95,6 +100,56 @@ function matchesRegra(
   return true;
 }
 
+export interface ItemSelecionadoBoletim {
+  licitacao: Licitacao;
+  triagem: ResultadoTriagem;
+  regraAlertaId: string | null;
+}
+
+/**
+ * Seleção do boletim (pura, testável): só entra quem passa na triagem
+ * PrimeUp; regras de alerta ativas, quando existem, filtram além disso.
+ * Ordena por relevância e prazo, com teto para não virar enxurrada.
+ */
+export function selecionarParaBoletim(params: {
+  candidatos: Licitacao[];
+  regrasAtivas: (typeof alertasRegras.$inferSelect)[];
+  scoreDe: (lic: Licitacao) => number;
+  referencia?: Date;
+  limite?: number;
+}): ItemSelecionadoBoletim[] {
+  const referencia = params.referencia ?? new Date();
+  const aprovados: (ItemSelecionadoBoletim & {
+    dataEncerramentoProposta: Date | null;
+  })[] = [];
+
+  for (const lic of params.candidatos) {
+    const triagem = triarLicitacao(lic, referencia);
+    if (!triagem.aprovada) continue;
+
+    let regraAlertaId: string | null = null;
+    if (params.regrasAtivas.length > 0) {
+      const matched = params.regrasAtivas.find((r) =>
+        matchesRegra(lic, r, params.scoreDe(lic)),
+      );
+      if (!matched) continue;
+      regraAlertaId = matched.id;
+    }
+
+    aprovados.push({
+      licitacao: lic,
+      triagem,
+      regraAlertaId,
+      dataEncerramentoProposta: lic.dataEncerramentoProposta,
+    });
+  }
+
+  return ordenarPorRelevanciaPrazo(aprovados).slice(
+    0,
+    params.limite ?? 100,
+  );
+}
+
 export async function gerarBoletim(options: {
   slot?: BoletimSlot;
   skipExternalSync?: boolean;
@@ -106,14 +161,13 @@ export async function gerarBoletim(options: {
   const slot: BoletimSlot = options.slot ?? slotAuto;
   let warning: string | null = null;
 
-  // 1. Sync incremental PNCP (tolerante a erro/offline)
+  // 1. Varredura PNCP confiável (janela incremental desde o checkpoint).
   if (!options.skipExternalSync) {
     try {
-      await syncPncpPropostas({
-        modalidades: [6],
-        maxPages: 1,
-        tamanhoPagina: 20,
-      });
+      const sync = await syncPncp({ tipo: "CRON" });
+      if (!sync.coberturaCompleta) {
+        warning = `Varredura PNCP parcial (${sync.registrosRecebidos}/${sync.totalEsperado} registros). Boletim gerado com o que entrou; a próxima varredura retoma do checkpoint.`;
+      }
     } catch (err) {
       warning = `Sync PNCP indisponível (${
         err instanceof Error ? err.message : "timeout"
@@ -121,7 +175,7 @@ export async function gerarBoletim(options: {
     }
   }
 
-  // 2. Busca licitações já enviadas em boletins anteriores deste workspace
+  // 2. Candidatas: reais (PNCP), ainda não enviadas, prazo não vencido.
   const prevItems = await db
     .select({ licitacaoId: boletimItens.licitacaoId })
     .from(boletimItens)
@@ -132,18 +186,25 @@ export async function gerarBoletim(options: {
     new Set(prevItems.map((i) => i.licitacaoId)),
   );
 
+  const conditions = [
+    eq(licitacoes.origem, "PNCP"),
+    or(
+      isNull(licitacoes.dataEncerramentoProposta),
+      gte(licitacoes.dataEncerramentoProposta, now),
+    ),
+  ];
+  if (alreadySentIds.length > 0) {
+    conditions.push(notInArray(licitacoes.id, alreadySentIds));
+  }
+
   const candidates = await db
     .select()
     .from(licitacoes)
-    .where(
-      alreadySentIds.length > 0
-        ? notInArray(licitacoes.id, alreadySentIds)
-        : sql`true`,
-    )
+    .where(and(...conditions))
     .orderBy(desc(licitacoes.createdAt))
-    .limit(100);
+    .limit(2000);
 
-  // 3. Filtra pelas alertas_regras ativas (se não houver regras, traz até 15 recentes)
+  // 3. Triagem PrimeUp (+ regras de alerta, se houver).
   const [regrasAtivas, perfil, docRows] = await Promise.all([
     db
       .select()
@@ -169,32 +230,23 @@ export async function gerarBoletim(options: {
     if (st.status === "CRITICO") criticos += 1;
   }
 
-  const selected: { licitacaoId: string; regraAlertaId: string | null }[] = [];
-  const usedCanais = new Set<CanalNotificacao>(["IN_APP"]);
+  const selected = selecionarParaBoletim({
+    candidatos: candidates,
+    regrasAtivas,
+    scoreDe: (lic) =>
+      calcularScoreGoNoGo(lic, perfil, { vencidos, criticos }, now).score,
+    referencia: now,
+  });
 
-  if (regrasAtivas.length === 0) {
-    for (const lic of candidates.slice(0, 15)) {
-      selected.push({ licitacaoId: lic.id, regraAlertaId: null });
-    }
-  } else {
-    for (const lic of candidates) {
-      const score = calcularScoreGoNoGo(
-        lic,
-        perfil,
-        { vencidos, criticos },
-        now,
-      ).score;
-      const matched = regrasAtivas.find((r) => matchesRegra(lic, r, score));
-      if (matched) {
-        selected.push({ licitacaoId: lic.id, regraAlertaId: matched.id });
-        for (const c of matched.canais) {
-          usedCanais.add(c as CanalNotificacao);
-        }
-      }
+  const usedCanais = new Set<CanalNotificacao>(["IN_APP"]);
+  for (const item of selected) {
+    const regra = regrasAtivas.find((r) => r.id === item.regraAlertaId);
+    if (regra) {
+      for (const c of regra.canais) usedCanais.add(c as CanalNotificacao);
     }
   }
 
-  // 4. Cria o registro de boletim + itens
+  // 4. Cria o registro de boletim + itens (com família e motivos).
   const [boletim] = await db
     .insert(boletins)
     .values({
@@ -212,22 +264,24 @@ export async function gerarBoletim(options: {
       .values(
         selected.map((s) => ({
           boletimId: boletim.id,
-          licitacaoId: s.licitacaoId,
+          licitacaoId: s.licitacao.id,
           regraAlertaId: s.regraAlertaId,
+          familia: s.triagem.familia,
+          motivos: [...s.triagem.motivos, ...s.triagem.alertas],
+          relevancia: s.triagem.relevancia,
           lido: false,
           descartado: false,
         })),
       )
       .onConflictDoNothing();
 
-    // 5. Dispara resumo consolidado nos canais ativos
     const slotLabel = slot === "MANUAL" ? "Manual" : slot.toLowerCase();
     await dispatchNotification(
       {
         organizationId,
         tipo: "NOVA_LICITACAO",
         titulo: `Boletim ${slotLabel} (${dataReferencia}): ${selected.length} nova(s)`,
-        mensagem: `Foram selecionadas ${selected.length} licitações novas ainda não enviadas. Clique para revisar na sua caixa de entrada.`,
+        mensagem: `Foram selecionadas ${selected.length} licitações novas na triagem PrimeUp. Clique para revisar na sua caixa de entrada.`,
         linkInterno: `/boletim/${boletim.id}`,
         chaveDedup: `boletim:${boletim.id}`,
       },

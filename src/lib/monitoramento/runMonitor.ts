@@ -14,9 +14,10 @@ import {
 } from "@/db/schema";
 import { calcularStatusDocumento } from "@/lib/documentos/status";
 import { calcularScoreGoNoGo } from "@/lib/inteligencia/score";
+import { triarLicitacao } from "@/lib/inteligencia/triagem";
 import { dispatchNotification } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
-import { syncPncpPropostas } from "@/lib/pncp/sync";
+import { syncPncp } from "@/lib/pncp/sync";
 import type { LicitacaoAlteracao } from "@/lib/pncp/types";
 import { getOrganizationId } from "@/lib/tenant";
 
@@ -94,21 +95,22 @@ export async function runMonitor(options: {
   let licitacoesAtualizadas = 0;
   let alertasGerados = 0;
   let alteracoesDetectadas: LicitacaoAlteracao[] = [];
+  let novasIdsSync: string[] | null = null;
+  let execucaoSyncId: string | null = null;
 
-  // 1. Sync incremental PNCP
+  // 1. Varredura PNCP confiável (janela incremental desde o checkpoint,
+  // paginação até o fim, cobertura gravada em execucoes_sync).
   if (!options.skipExternalSync) {
     try {
-      const syncSummary = await syncPncpPropostas({
-        modalidades: [6],
-        maxPages: 1,
-        tamanhoPagina: 20,
-      });
+      const syncSummary = await syncPncp({ tipo: options.tipo });
       novasLicitacoes = syncSummary.novasLicitacoes;
       licitacoesAtualizadas = syncSummary.licitacoesAtualizadas;
       alteracoesDetectadas = syncSummary.alteracoes;
-      if (syncSummary.erros.length > 0) {
+      novasIdsSync = syncSummary.novasIds;
+      execucaoSyncId = syncSummary.execucaoId;
+      if (!syncSummary.coberturaCompleta) {
         erros.push(
-          `PNCP sync (${syncSummary.erros.length} aviso(s)): ${syncSummary.erros[0].mensagem}`,
+          `PNCP sync parcial (${syncSummary.registrosRecebidos}/${syncSummary.totalEsperado} registros na janela ${syncSummary.janelaInicio}..${syncSummary.janelaFim})`,
         );
       }
     } catch (err) {
@@ -192,20 +194,57 @@ export async function runMonitor(options: {
         ),
       );
 
-    if (regrasAtivas.length > 0) {
-      const recentLics = await db
-        .select()
-        .from(licitacoes)
-        .orderBy(desc(licitacoes.updatedAt))
-        .limit(100);
+    // Candidatas: as novas desta varredura; sem sync, as reais recentes.
+    // A triagem PrimeUp é a régua base; regras de alerta filtram além dela.
+    const candidatas =
+      novasIdsSync !== null
+        ? novasIdsSync.length > 0
+          ? await db
+              .select()
+              .from(licitacoes)
+              .where(inArray(licitacoes.id, novasIdsSync))
+          : []
+        : await db
+            .select()
+            .from(licitacoes)
+            .where(eq(licitacoes.origem, "PNCP"))
+            .orderBy(desc(licitacoes.createdAt))
+            .limit(500);
 
+    const aprovadas = candidatas
+      .map((lic) => ({ lic, triagem: triarLicitacao(lic, iniciadoAt) }))
+      .filter((x) => x.triagem.aprovada);
+
+    if (regrasAtivas.length === 0) {
+      for (const { lic, triagem } of aprovadas) {
+        const scoreResult = calcularScoreGoNoGo(
+          lic,
+          perfil,
+          { vencidos, criticos },
+          iniciadoAt,
+        );
+        const { createdInApp } = await dispatchNotification(
+          {
+            organizationId,
+            tipo: "NOVA_LICITACAO",
+            titulo: `[${triagem.familia}] ${lic.razaoSocialOrgao}`,
+            mensagem: `${lic.objeto.slice(0, 140)}${lic.objeto.length > 140 ? "…" : ""} · ${triagem.motivos.join(" · ")} · Score ${scoreResult.score}% (${scoreResult.label})`,
+            linkInterno: `/licitacoes/${lic.id}`,
+            licitacaoId: lic.id,
+            chaveDedup: `triagem:lic:${lic.id}`,
+          },
+          ["IN_APP"],
+        );
+        if (createdInApp) alertasGerados += 1;
+      }
+    } else {
       for (const regra of regrasAtivas) {
         let regraDisparou = false;
         const canais = (
           regra.canais.length > 0 ? regra.canais : ["IN_APP"]
         ) as CanalNotificacao[];
 
-        for (const lic of recentLics) {
+        for (const { lic } of aprovadas) {
           const scoreResult = calcularScoreGoNoGo(
             lic,
             perfil,
@@ -369,23 +408,35 @@ export async function runMonitor(options: {
     );
   }
 
-  // 6. Gravar resultado em execucoes_sync
+  // 6. Gravar resultado em execucoes_sync. Quando a varredura já gravou a
+  // execução (com cobertura), só completa alertas/status nela.
   const status: "OK" | "PARCIAL" | "ERRO" =
     erros.length === 0 ? "OK" : erros.length < 4 ? "PARCIAL" : "ERRO";
 
-  const [execucao] = await db
-    .insert(execucoesSync)
-    .values({
-      tipo: options.tipo,
-      status,
-      novasLicitacoes,
-      licitacoesAtualizadas,
-      alertasGerados,
-      erroDetalhe: erros.length > 0 ? erros.join(" | ") : null,
-      iniciadoAt,
-      finalizadoAt: new Date(),
-    })
-    .returning();
+  const [execucao] = execucaoSyncId
+    ? await db
+        .update(execucoesSync)
+        .set({
+          status,
+          alertasGerados,
+          erroDetalhe: erros.length > 0 ? erros.join(" | ") : null,
+          finalizadoAt: new Date(),
+        })
+        .where(eq(execucoesSync.id, execucaoSyncId))
+        .returning()
+    : await db
+        .insert(execucoesSync)
+        .values({
+          tipo: options.tipo,
+          status,
+          novasLicitacoes,
+          licitacoesAtualizadas,
+          alertasGerados,
+          erroDetalhe: erros.length > 0 ? erros.join(" | ") : null,
+          iniciadoAt,
+          finalizadoAt: new Date(),
+        })
+        .returning();
 
   try {
     revalidatePath("/", "layout");

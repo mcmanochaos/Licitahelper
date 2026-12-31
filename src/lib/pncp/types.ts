@@ -62,11 +62,40 @@ export type PncpItem = z.infer<typeof pncpItemSchema>;
 export interface SyncPncpOptions {
   uf?: string;
   modalidades?: number[];
-  diasFinais?: number;
+  /** Janela de publicação/atualização (YYYY-MM-DD). Sem janela, usa o
+   * checkpoint da última varredura completa (com sobreposição de 2 dias)
+   * ou os últimos `diasJanela` dias na primeira execução. */
+  dataInicial?: string;
+  dataFinal?: string;
+  diasJanela?: number;
   tamanhoPagina?: number;
+  /** Teto de segurança de páginas por modalidade/endpoint. Sem teto,
+   * pagina até o fim. Se o teto cortar, a cobertura fica parcial. */
   maxPages?: number;
   withItems?: boolean;
   rateLimitMs?: number;
+  /** Também varre /contratacoes/atualizacao (status de quem já saiu da
+   * lista de propostas abertas). Padrão: true. */
+  comAtualizacao?: boolean;
+  tipo?: "MANUAL" | "CRON";
+  /** Grava a execução em execucoes_sync. Padrão: true. */
+  registrarExecucao?: boolean;
+  /** Injeção para testes (fixtures), sem rede. */
+  fetchJson?: <T>(url: string) => Promise<T | null>;
+  /** Relógio injetável para testes. */
+  agora?: Date;
+}
+
+export interface CoberturaModalidade {
+  codigoModalidade: number;
+  endpoint: "publicacao" | "atualizacao";
+  janelaInicio: string;
+  janelaFim: string;
+  paginasLidas: number;
+  totalEsperado: number;
+  totalRecebido: number;
+  completa: boolean;
+  erro: string | null;
 }
 
 export interface LicitacaoAlteracao {
@@ -77,15 +106,22 @@ export interface LicitacaoAlteracao {
 }
 
 export interface SyncPncpSummary {
+  execucaoId: string | null;
+  janelaInicio: string;
+  janelaFim: string;
   modalidadesProcessadas: number[];
   paginasLidas: number;
   registrosRecebidos: number;
   registrosSalvos: number;
+  registrosInvalidos: number;
   novasLicitacoes: number;
   licitacoesAtualizadas: number;
   novasIds: string[];
   alteracoes: LicitacaoAlteracao[];
   itensSincronizados: number;
+  totalEsperado: number;
+  coberturaCompleta: boolean;
+  cobertura: CoberturaModalidade[];
   erros: { contexto: string; mensagem: string }[];
   duracaoMs: number;
 }

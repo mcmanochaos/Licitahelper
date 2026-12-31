@@ -5,7 +5,17 @@ Especificação técnica do **LicitaHelper**, um portal de inteligência e busca
 - **Fase 1 (MVP):** Busca rápida, filtros salvos e ingestão oficial do PNCP.
 - **Fase 2 (Gestão de Licitações e Documentação):** Pipeline Kanban, notas, prazos/agenda, cofre de certidões com controle de vencimento e checklist vinculado às oportunidades.
 
-> **Status:** `SPEC.md` atualizado com a Fase 2. Aguardando confirmação para iniciar a implementação incremental (a Fase 1 ainda não foi estruturada no diretório — apenas este `SPEC.md` existe).
+> **Status (31/12/2026):** Fases 1–4 implementadas e rodando **localmente**
+> (sem login/publicação). Passos 1–3 do plano de uso real concluídos:
+> base limpa sem seed por padrão, perfil PrimeUp criado automaticamente,
+> varredura PNCP confiável por janela de publicação/atualização com
+> paginação completa, checkpoint e cobertura gravados em `execucoes_sync`
+> (saúde em Configurações e `GET /api/sync/saude`), e triagem PrimeUp
+> explicável (`src/lib/inteligencia/triagem.ts`) alimentando boletim,
+> monitoramento e score. Próximos: agendamento automático, validação com
+> uso real, IA de edital validada e chat do pregoeiro com fonte real.
+> Uso e comandos no [README.md](README.md). As seções abaixo registram o
+> desenho original das fases; onde divergirem do código, vale o código.
 
 ---
 

@@ -28,6 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UFS_BRASIL } from "@/lib/constants/pncp";
 import { formatDateTimePtBr } from "@/lib/licitacoes/format";
 import type { ChannelStatus } from "@/lib/notifications/types";
+import type { SaudeSync } from "@/lib/pncp/health";
 import { cn } from "@/lib/utils";
 import { PerfilEmpresaTab } from "./perfil-empresa-tab";
 
@@ -36,6 +37,7 @@ interface AlertasViewProps {
   initialLogs: ExecucaoSync[];
   initialChannels: ChannelStatus[];
   initialPerfil: PerfilEmpresa | null;
+  initialSaude: SaudeSync;
 }
 
 const CANAL_OPTIONS: { id: CanalNotificacao; label: string }[] = [
@@ -50,6 +52,7 @@ export function AlertasView({
   initialLogs,
   initialChannels,
   initialPerfil,
+  initialSaude,
 }: AlertasViewProps) {
   const [regras, setRegras] = useState<AlertaRegra[]>(initialRegras);
   const [logs, setLogs] = useState<ExecucaoSync[]>(initialLogs);
@@ -235,6 +238,59 @@ export function AlertasView({
           {feedback}
         </div>
       )}
+
+      <Card className="p-5">
+        <h2 className="text-sm font-semibold text-slate-900 mb-2">
+          Saúde da varredura PNCP
+        </h2>
+        {initialSaude.ultimaVarredura ? (
+          <div className="space-y-2 text-xs text-slate-600">
+            <p>
+              Última varredura:{" "}
+              <strong>
+                {formatDateTimePtBr(initialSaude.ultimaVarredura.iniciadoAt)}
+              </strong>{" "}
+              · janela {initialSaude.ultimaVarredura.janelaInicio ?? "—"} a{" "}
+              {initialSaude.ultimaVarredura.janelaFim ?? "—"} ·{" "}
+              {initialSaude.ultimaVarredura.paginasLidas} página(s) ·{" "}
+              {initialSaude.ultimaVarredura.totalRecebido}/
+              {initialSaude.ultimaVarredura.totalEsperado} registros ·{" "}
+              {initialSaude.ultimaVarredura.novasLicitacoes} nova(s) ·{" "}
+              cobertura{" "}
+              <strong>
+                {initialSaude.ultimaVarredura.coberturaCompleta
+                  ? "COMPLETA"
+                  : "PARCIAL"}
+              </strong>
+            </p>
+            {initialSaude.ultimaVarredura.erroDetalhe && (
+              <p className="text-amber-700">
+                {initialSaude.ultimaVarredura.erroDetalhe}
+              </p>
+            )}
+            <p>
+              Base local: {initialSaude.totalLicitacoesPncp} licitação(ões)
+              reais do PNCP
+              {initialSaude.totalExemplosSeed > 0
+                ? ` · ${initialSaude.totalExemplosSeed} de exemplo (seed) — rode npm run db:limpar-exemplos -- --confirmar`
+                : ""}
+              .
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {initialSaude.checkpoints.map((c) => (
+                <Badge key={c.codigoModalidade} variant="outline" className="text-[10px]">
+                  {c.modalidade}: até {c.publicacaoAte ?? "nunca"}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-600">
+            Nenhuma varredura ainda. Rode <code>npm run sync:pncp</code> no
+            terminal para popular a base com dados reais do PNCP.
+          </p>
+        )}
+      </Card>
 
       <Tabs defaultValue="regras">
         <TabsList>

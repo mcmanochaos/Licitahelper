@@ -1,4 +1,5 @@
 import type { PerfilEmpresa } from "@/db/schema";
+import { triarLicitacao } from "./triagem";
 
 export interface ScoreBreakdownItem {
   criterio: string;
@@ -26,6 +27,8 @@ export interface LicitacaoParaScore {
   valorEstimado: string | number | null;
   dataAberturaProposta: Date | string | null;
   dataEncerramentoProposta: Date | string | null;
+  status?: string | null;
+  origem?: string | null;
 }
 
 export interface SaudeCofre {
@@ -322,6 +325,34 @@ export function calcularScoreGoNoGo(
       maxPontos: 10,
       detalhe: alertaCertidaoTexto,
       tipo: "negativo",
+    });
+  }
+
+  // 6. Triagem PrimeUp: exclusão dura derruba o score; família prioritária soma.
+  const triagem = triarLicitacao(licitacao, referencia);
+  if (!triagem.aprovada) {
+    breakdown.push({
+      criterio: "Triagem PrimeUp",
+      pontos: 0,
+      maxPontos: 0,
+      detalhe: triagem.motivoDescarte ?? "Fora das regras da PrimeUp",
+      tipo: "negativo",
+    });
+    total = Math.min(total, 15);
+  } else {
+    const bonus =
+      triagem.familia === "RASP" || triagem.familia === "ATLASSIAN"
+        ? 15
+        : triagem.familia === "IBM" || triagem.familia === "APPSEC"
+          ? 10
+          : 5;
+    total += bonus;
+    breakdown.push({
+      criterio: "Triagem PrimeUp",
+      pontos: bonus,
+      maxPontos: 15,
+      detalhe: [...triagem.motivos, ...triagem.alertas].join(" · "),
+      tipo: "positivo",
     });
   }
 

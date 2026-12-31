@@ -4,13 +4,14 @@ import { db } from "@/db";
 import { alertasRegras, execucoesSync } from "@/db/schema";
 import { getNotificationChannelsStatus } from "@/lib/notifications/dispatcher";
 import { getPerfilEmpresa } from "@/lib/perfil/queries";
+import { getSaudeSync } from "@/lib/pncp/health";
 import { getOrganizationId } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
 export default async function AlertasPage() {
   const orgId = getOrganizationId();
-  const [regras, logs, perfil] = await Promise.all([
+  const [regras, logs, perfil, saude] = await Promise.all([
     db
       .select()
       .from(alertasRegras)
@@ -22,6 +23,7 @@ export default async function AlertasPage() {
       .orderBy(desc(execucoesSync.iniciadoAt))
       .limit(25),
     getPerfilEmpresa(orgId),
+    getSaudeSync(),
   ]);
 
   return (
@@ -30,6 +32,7 @@ export default async function AlertasPage() {
       initialLogs={logs}
       initialChannels={getNotificationChannelsStatus()}
       initialPerfil={perfil}
+      initialSaude={saude}
     />
   );
 }

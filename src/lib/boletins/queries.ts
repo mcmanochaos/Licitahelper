@@ -28,6 +28,9 @@ export interface BoletimItemView {
   lido: boolean;
   descartado: boolean;
   regraNome: string | null;
+  familia: string | null;
+  motivos: string[];
+  relevancia: number;
   licitacao: {
     id: string;
     numeroControlePNCP: string;
@@ -159,6 +162,9 @@ export async function listBoletimItens(
     lido: r.item.lido,
     descartado: r.item.descartado,
     regraNome: r.regraNome ?? null,
+    familia: r.item.familia,
+    motivos: r.item.motivos ?? [],
+    relevancia: r.item.relevancia,
     licitacao: {
       id: r.lic.id,
       numeroControlePNCP: r.lic.numeroControlePNCP,

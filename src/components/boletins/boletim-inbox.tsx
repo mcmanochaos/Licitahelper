@@ -344,6 +344,11 @@ export function BoletimInbox({
                         Regra: {item.regraNome}
                       </Badge>
                     )}
+                    {item.familia && (
+                      <Badge variant="secondary" className="text-[10px]">
+                        {item.familia}
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-2 text-xs">
@@ -368,6 +373,11 @@ export function BoletimInbox({
                   <p className="line-clamp-2 text-xs text-slate-600">
                     {item.licitacao.objeto}
                   </p>
+                  {item.motivos.length > 0 && (
+                    <p className="text-[11px] text-emerald-700">
+                      Entrou porque: {item.motivos.join(" · ")}
+                    </p>
+                  )}
                 </div>
 
                 {/* 4 ações rápidas de 1 clique na linha */}

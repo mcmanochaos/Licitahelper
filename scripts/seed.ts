@@ -57,7 +57,21 @@ startxref
 }
 
 async function seed() {
-  console.log("[seed] Verificando dados iniciais...");
+  // Seed é SÓ exemplo, nunca roda por padrão: exige a flag explícita.
+  const explicito =
+    process.argv.includes("--exemplo") || process.env.SEED_EXEMPLO === "1";
+  if (!explicito) {
+    console.error(
+      "[seed] Recusado: este script insere dados INVENTADOS de exemplo.\n" +
+        "Para uso real, não rode o seed — o banco começa vazio e a varredura PNCP popula com dados reais:\n" +
+        "  npm run sync:pncp\n" +
+        "Se você quer mesmo os exemplos (demonstração), rode:\n" +
+        "  npm run db:seed:exemplo",
+    );
+    process.exitCode = 2;
+    return;
+  }
+  console.log("[seed] MODO EXEMPLO: inserindo dados inventados de demonstração...");
 
   const [{ licCount }] = await db
     .select({ licCount: sql<number>`count(*)::int` })
@@ -84,7 +98,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(5, 10),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/46395000000139/2026/101",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 101,
           numeroCompra: "015/2026",
@@ -107,7 +121,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(12, 17),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/18715383000140/2026/202",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 202,
           numeroCompra: "042/2026",
@@ -130,7 +144,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(2, 16),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/42498733000148/2026/303",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 303,
           numeroCompra: "009/2026",
@@ -153,7 +167,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(25, 17),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/76417005000186/2026/404",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 404,
           numeroCompra: "004/2026",
@@ -176,7 +190,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(16, 17),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/00394460000141/2026/505",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 505,
           numeroCompra: "088/2026",
@@ -199,7 +213,7 @@ async function seed() {
           dataEncerramentoProposta: addDaysDate(9, 17),
           status: "Divulgada no PNCP",
           urlEdital: "https://pncp.gov.br/app/editais/92963560000160/2026/606",
-          origem: "PNCP",
+          origem: "SEED_EXEMPLO",
           anoCompra: 2026,
           sequencialCompra: 606,
           numeroCompra: "023/2026",
@@ -239,7 +253,7 @@ async function seed() {
     await db.insert(filtrosSalvos).values([
       {
         organizationId: DEFAULT_ORGANIZATION_ID,
-        nome: "TI - Pregões SP/MG/DF",
+        nome: "[Exemplo] TI - Pregões SP/MG/DF",
         palavrasInclusao: ["notebook", "nuvem", "software"],
         palavrasExclusao: ["locação"],
         ufs: ["SP", "MG", "DF"],
@@ -249,7 +263,7 @@ async function seed() {
       },
       {
         organizationId: DEFAULT_ORGANIZATION_ID,
-        nome: "Dispensas Rápidas",
+        nome: "[Exemplo] Dispensas Rápidas",
         palavrasInclusao: [],
         palavrasExclusao: [],
         ufs: [],
