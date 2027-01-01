@@ -5,6 +5,7 @@ import {
   boletimItens,
   boletins,
   documentos,
+  execucoesSync,
   licitacoes,
   type Boletim,
   type BoletimSlot,
@@ -153,6 +154,21 @@ export function selecionarParaBoletim(params: {
   );
 }
 
+
+/** Janela em que um sync recente dispensa o boletim de sincronizar de novo. */
+export const SYNC_RECENTE_MS = 60 * 60 * 1000;
+
+/** true se a última execução de sync terminou há menos de 1 hora. Pura, testável. */
+export function syncRecente(
+  ultimaExecucao: { finalizadoAt: Date | null; iniciadoAt: Date } | null,
+  agora: Date,
+): boolean {
+  if (!ultimaExecucao) return false;
+  const referencia = ultimaExecucao.finalizadoAt ?? ultimaExecucao.iniciadoAt;
+  const idade = agora.getTime() - referencia.getTime();
+  return idade >= 0 && idade < SYNC_RECENTE_MS;
+}
+
 export async function gerarBoletim(options: {
   slot?: BoletimSlot;
   skipExternalSync?: boolean;
@@ -165,7 +181,21 @@ export async function gerarBoletim(options: {
   let warning: string | null = null;
 
   // 1. Varredura PNCP confiável (janela incremental desde o checkpoint).
-  if (!options.skipExternalSync) {
+  // Se o monitor horário rodou na última hora, não sincroniza de novo:
+  // varredura duplicada só consome escrita do D1 (teto diário do Free).
+  let pularSync = options.skipExternalSync ?? false;
+  if (!pularSync) {
+    const [ultimaExecucao] = await db
+      .select({
+        finalizadoAt: execucoesSync.finalizadoAt,
+        iniciadoAt: execucoesSync.iniciadoAt,
+      })
+      .from(execucoesSync)
+      .orderBy(desc(execucoesSync.iniciadoAt))
+      .limit(1);
+    if (syncRecente(ultimaExecucao ?? null, now)) pularSync = true;
+  }
+  if (!pularSync) {
     try {
       const sync = await syncPncp({ tipo: "CRON", ...syncOptionsAmbiente() });
       if (!sync.coberturaCompleta) {

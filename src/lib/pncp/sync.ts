@@ -133,6 +133,38 @@ export async function getCheckpointsPncp(): Promise<
 // Upsert em lote (dedupe por numeroControlePNCP, detecta alterações)
 // ---------------------------------------------------------------------------
 
+
+/** Campos gravados pelo upsert (fora id/origem/created_at/updated_at/ultima_vez_visto_em). */
+export const CAMPOS_GRAVADOS_LICITACAO = [
+  "cnpjOrgao","razaoSocialOrgao","uf","municipio","modalidade","codigoModalidade",
+  "objeto","valorEstimado","dataPublicacao","dataAberturaProposta",
+  "dataEncerramentoProposta","status","urlEdital","anoCompra","sequencialCompra",
+  "numeroCompra","modoDisputa","srp",
+] as const;
+
+type CampoGravado = (typeof CAMPOS_GRAVADOS_LICITACAO)[number];
+export type LicitacaoComparavel = Pick<NewLicitacao, CampoGravado>;
+
+function valorComparavel(v: unknown): unknown {
+  if (v instanceof Date) return v.getTime();
+  return v ?? null;
+}
+
+/**
+ * true se algum campo gravado difere do existente. Registro idêntico NÃO
+ * é reescrito: no D1 Free cada linha regravada custa ~8 rows_written
+ * (tabela + 7 índices) e o monitor horário estourava o teto diário
+ * regravando a mesma janela. ultima_vez_visto_em só anda quando muda.
+ */
+export function licitacaoMudou(
+  prev: LicitacaoComparavel,
+  next: LicitacaoComparavel,
+): boolean {
+  return CAMPOS_GRAVADOS_LICITACAO.some(
+    (campo) => valorComparavel(prev[campo]) !== valorComparavel(next[campo]),
+  );
+}
+
 async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
   savedIds: string[];
   novasIds: string[];
@@ -157,11 +189,24 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
         .select({
           id: licitacoes.id,
           numeroControlePNCP: licitacoes.numeroControlePNCP,
-          status: licitacoes.status,
+          cnpjOrgao: licitacoes.cnpjOrgao,
+          razaoSocialOrgao: licitacoes.razaoSocialOrgao,
+          uf: licitacoes.uf,
+          municipio: licitacoes.municipio,
+          modalidade: licitacoes.modalidade,
+          codigoModalidade: licitacoes.codigoModalidade,
           objeto: licitacoes.objeto,
           valorEstimado: licitacoes.valorEstimado,
+          dataPublicacao: licitacoes.dataPublicacao,
           dataAberturaProposta: licitacoes.dataAberturaProposta,
           dataEncerramentoProposta: licitacoes.dataEncerramentoProposta,
+          status: licitacoes.status,
+          urlEdital: licitacoes.urlEdital,
+          anoCompra: licitacoes.anoCompra,
+          sequencialCompra: licitacoes.sequencialCompra,
+          numeroCompra: licitacoes.numeroCompra,
+          modoDisputa: licitacoes.modoDisputa,
+          srp: licitacoes.srp,
         })
         .from(licitacoes)
         .where(inArray(licitacoes.numeroControlePNCP, keyChunk))),
@@ -201,10 +246,16 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
     }
   }
 
+  // Só escreve novo ou alterado; idêntico pula a escrita (ver licitacaoMudou).
+  const rowsParaEscrever = uniqueRows.filter((row) => {
+    const prev = existingByKey.get(row.numeroControlePNCP);
+    return !prev || licitacaoMudou(prev, row);
+  });
+
   const agora = new Date();
   // D1: máx. 100 parâmetros/query -> 3 linhas por insert (24 colunas).
   const inserted: { id: string; numeroControlePNCP: string }[] = [];
-  for (const rowChunk of chunkArray(uniqueRows, IS_D1 ? 3 : uniqueRows.length)) {
+  for (const rowChunk of chunkArray(rowsParaEscrever, IS_D1 ? 3 : Math.max(rowsParaEscrever.length, 1))) {
     inserted.push(
       ...(await db
         .insert(licitacoes)
@@ -245,8 +296,16 @@ async function upsertLicitacoesBatch(rows: NewLicitacao[]): Promise<{
     .filter((r) => !existingByKey.has(r.numeroControlePNCP))
     .map((r) => r.id);
 
+  // IDs de todos os registros vistos (inclusive os idênticos não escritos),
+  // para o sync de itens continuar funcionando sem escrita.
+  const idPorChave = new Map<string, string>();
+  for (const e of existingRows) idPorChave.set(e.numeroControlePNCP, e.id);
+  for (const r of inserted) idPorChave.set(r.numeroControlePNCP, r.id);
+
   return {
-    savedIds: inserted.map((r) => r.id),
+    savedIds: uniqueRows
+      .map((r) => idPorChave.get(r.numeroControlePNCP))
+      .filter((id): id is string => Boolean(id)),
     novasIds,
     atualizadasCount: inserted.length - novasIds.length,
     alteracoes,
