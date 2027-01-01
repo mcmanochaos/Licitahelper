@@ -27,7 +27,6 @@ export interface SaudeSync {
     atualizacaoAte: string | null;
   }[];
   totalLicitacoesPncp: number;
-  totalExemplosSeed: number;
 }
 
 /** Saúde da ingestão: última varredura, cobertura e checkpoint por modalidade. */
@@ -44,11 +43,6 @@ export async function getSaudeSync(): Promise<SaudeSync> {
     .select({ totalPncp: sql<number>`cast(count(*) as integer)` })
     .from(licitacoes)
     .where(eq(licitacoes.origem, "PNCP"));
-  const [{ totalSeed }] = await db
-    .select({ totalSeed: sql<number>`cast(count(*) as integer)` })
-    .from(licitacoes)
-    .where(eq(licitacoes.origem, "SEED_EXEMPLO"));
-
   return {
     ultimaVarredura: ultima
       ? {
@@ -74,6 +68,5 @@ export async function getSaudeSync(): Promise<SaudeSync> {
       atualizacaoAte: checkpoints.get(`atualizacao:${codigo}`) ?? null,
     })),
     totalLicitacoesPncp: Number(totalPncp ?? 0),
-    totalExemplosSeed: Number(totalSeed ?? 0),
   };
 }

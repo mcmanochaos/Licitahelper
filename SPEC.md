@@ -10,7 +10,9 @@ Especificação técnica do **LicitaHelper**, um portal de inteligência e busca
 > https://licitahelper.manochaos.workers.dev, protegido por senha
 > `APP_PASSWORD`; cron de boletins 09h/13h/18h e monitor PNCP horário
 > fatiado por modalidade para caber no Free). Passos 1–3 do plano de uso real concluídos:
-> base limpa sem seed por padrão, perfil PrimeUp criado automaticamente,
+> base limpa sem nenhum dado de exemplo (seed removido em 01/01/2027;
+> limpeza dos registros antigos do D1 em `migrations-d1/0002_limpeza_exemplos.sql`,
+> para rodar junto do próximo deploy), perfil PrimeUp criado automaticamente,
 > varredura PNCP confiável por janela de publicação/atualização com
 > paginação completa, checkpoint e cobertura gravados em `execucoes_sync`
 > (saúde em Configurações e `GET /api/sync/saude`), e triagem PrimeUp
@@ -60,7 +62,7 @@ Especificação técnica do **LicitaHelper**, um portal de inteligência e busca
 | Drag-and-Drop (Fase 2) | **`@dnd-kit/core`**, **`@dnd-kit/sortable`**, **`@dnd-kit/utilities`** | Kanban acessível com suporte a pointer e teclado + optimistic UI. |
 | Storage (Fase 2) | Interface **`StorageProvider`** (`src/lib/storage.ts`) | Adapter local `./uploads` em dev; preparado para troca transparente por S3 / Supabase Storage. |
 | Multi-tenant Ready (Fase 2) | **`src/lib/tenant.ts`** | Constante `DEFAULT_ORGANIZATION_ID = 'default-workspace'` enquanto Auth não está ativo. |
-| Scripts CLI | **tsx** | Execução direta de `scripts/sync-pncp.ts` e `scripts/seed.ts`. |
+| Scripts CLI | **tsx** | Execução direta de `scripts/sync-pncp.ts` e `scripts/boletim.ts`. |
 
 ### Por que Drizzle ORM em vez de Prisma?
 1. **Runtime mais enxuto:** não depende de binary engine/query engine separado, resultando em cold starts menores e bundle mais leve.
@@ -76,7 +78,7 @@ Especificação técnica do **LicitaHelper**, um portal de inteligência e busca
 flowchart LR
     PNCP["API Pública PNCP\n(contratacoes/proposta + itens)"]
     Sync["Ingestão PNCP\n(src/lib/pncp/sync.ts)"]
-    CLI["CLI & Seed\n(scripts/sync-pncp.ts | seed.ts)"]
+    CLI["CLI\n(scripts/sync-pncp.ts | boletim.ts)"]
     DB[("PostgreSQL 16\nFase 1: licitacoes, itens_licitacao, filtros_salvos\nFase 2: oportunidades, notas, eventos, documentos, checklist")]
     Storage["StorageProvider\n(src/lib/storage.ts)\nLocal ./uploads | S3 / Supabase"]
     App["Next.js App Router\n(SSR + Route Handlers)"]
@@ -437,7 +439,7 @@ Licitahelper/
 ├── uploads/                               # Gerado em dev (ignorado no git)
 ├── scripts/
 │   ├── sync-pncp.ts                       # [Fase 1] CLI de ingestão PNCP
-│   └── seed.ts                            # [Fase 2] Seed opcional de certidões, oportunidades e eventos
+│   └── boletim.ts                         # CLI de geração de boletim
 └── src/
     ├── db/
     │   ├── index.ts
@@ -567,7 +569,7 @@ Licitahelper/
 ## 10. Variáveis de Ambiente
 
 ```env
-# Conexão PostgreSQL (Next.js, Drizzle Kit, ingestão PNCP e seed)
+# Conexão PostgreSQL (Next.js, Drizzle Kit e ingestão PNCP)
 DATABASE_URL="postgresql://licitacao:licitacao@localhost:5432/licitahelper"
 
 # Token Bearer para proteger POST /api/sync/pncp
@@ -586,7 +588,7 @@ LOCAL_UPLOAD_DIR="./uploads"
 ## 11. Plano de Execução Incremental & Critérios de Aceite
 
 ### Sequência Incremental de Implementação
-1. **Fundação & Banco (Fase 1 + Schema Fase 2):** inicializar Next.js (App Router, TS, Tailwind, shadcn/ui), Drizzle ORM, `docker-compose.yml`, schema completo (`licitacoes`, `itens_licitacao`, `filtros_salvos` + enums e tabelas da Fase 2), `src/lib/tenant.ts`, `src/lib/storage.ts`, `src/lib/documentos/status.ts` e `scripts/seed.ts`.
+1. **Fundação & Banco (Fase 1 + Schema Fase 2):** inicializar Next.js (App Router, TS, Tailwind, shadcn/ui), Drizzle ORM, `docker-compose.yml`, schema completo (`licitacoes`, `itens_licitacao`, `filtros_salvos` + enums e tabelas da Fase 2), `src/lib/tenant.ts`, `src/lib/storage.ts` e `src/lib/documentos/status.ts`.
 2. **Ingestão PNCP & Busca (Fase 1):** `src/lib/pncp/*`, `scripts/sync-pncp.ts`, endpoints de busca/filtros salvos/itens, páginas `/` e `/licitacoes/[id]`.
 3. **App Shell & Pipeline Kanban (Fase 2):** Navbar/Sidebar com badge de certidões, `kanban-action-button.tsx`, endpoints de oportunidades/reorder/notas/eventos/checklist e página `/kanban` com `@dnd-kit/core` e Drawer de gestão.
 4. **Cofre de Certidões (Fase 2):** endpoints `/api/documentos*` (upload, substituição, download seguro), página `/documentos` com cards de resumo e modal Zod + React Hook Form.
@@ -605,7 +607,7 @@ LOCAL_UPLOAD_DIR="./uploads"
 - [ ] Cadastrar 3 certidões de teste em `/documentos` (uma vencida, uma vencendo em 10 dias e uma válida > 30 dias) exibe badges corretos (`VENCIDO`, `ATENCAO`, `VALIDO`) e o contador no menu reflete apenas `VENCIDO` + `CRITICO` (<= 7 dias).
 - [ ] Vincular uma certidão do Cofre ao checklist de uma oportunidade no Drawer do Kanban exibe o status e a validade da certidão vinculada.
 - [ ] `/agenda` consolida corretamente `dataAberturaProposta` das oportunidades ativas + eventos cadastrados em `oportunidade_eventos`.
-- [ ] `scripts/seed.ts` popula documentos, oportunidades e eventos de exemplo quando executado com o banco vazio.
+- [x] Sem seed nem dado de exemplo: banco vazio até a primeira varredura PNCP ou cadastro manual.
 
 ---
 

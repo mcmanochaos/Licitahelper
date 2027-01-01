@@ -200,7 +200,7 @@ describe("triagem PrimeUp — exclusões duras", () => {
     assert.equal(cota.aprovada, true);
   });
 
-  it("vencida, suspensa e seed não entram", () => {
+  it("vencida, suspensa e fora do PNCP não entram", () => {
     assert.equal(
       triarLicitacao(
         lic("Licenças Jira", {
@@ -217,7 +217,7 @@ describe("triagem PrimeUp — exclusões duras", () => {
       false,
     );
     assert.equal(
-      triarLicitacao(lic("Solução RASP", { origem: "SEED_EXEMPLO" }), REF)
+      triarLicitacao(lic("Solução RASP", { origem: "OUTRA" }), REF)
         .aprovada,
       false,
     );

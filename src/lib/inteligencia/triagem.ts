@@ -291,7 +291,7 @@ export function triarLicitacao(
   referencia: Date = new Date(),
 ): ResultadoTriagem {
   if (lic.origem && lic.origem !== "PNCP") {
-    return descartada("Registro de exemplo (seed), não é licitação real");
+    return descartada("Registro fora do PNCP, não é licitação real");
   }
 
   // Só o objeto decide: nome do órgão ("Instituto Federal de... Tecnologia")

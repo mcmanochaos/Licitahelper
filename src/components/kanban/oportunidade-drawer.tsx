@@ -271,7 +271,7 @@ export function OportunidadeDrawer({
                         id="op-responsavel"
                         value={responsavel}
                         onChange={(e) => setResponsavel(e.target.value)}
-                        placeholder="Ex.: Ana Silva"
+                        placeholder="Quem toca esta oportunidade"
                         className="h-9 text-xs"
                       />
                     </div>

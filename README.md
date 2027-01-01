@@ -96,20 +96,13 @@ concorrência eletrônica/presencial, dispensa, inexigibilidade, diálogo
 competitivo, manifestação de interesse, pré-qualificação e credenciamento.
 Leilão (alienação de bens) e concurso ficam fora do padrão.
 
-## Dados de exemplo (seed)
+## Sem dados de exemplo
 
-O seed insere dados **inventados** e nunca roda por padrão:
-
-```powershell
-npm run db:seed:exemplo
-```
-
-Só para demonstração. Os registros de exemplo ficam marcados e nunca
-entram no boletim. Para remover exemplos de um banco que já os tem:
-
-```powershell
-npm run db:limpar-exemplos -- --confirmar
-```
+Não existe seed nem dado inventado no portal: o banco começa vazio e só
+a varredura PNCP (e o que você cadastra) popula as telas. A migração
+`migrations-d1/0002_limpeza_exemplos.sql` apaga os registros de exemplo
+que o seed antigo tinha deixado no D1 de produção; ela roda junto do
+próximo deploy com `npm run db:migrate:d1`.
 
 ## Estado e próximos passos
 

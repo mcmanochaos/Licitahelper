@@ -270,11 +270,7 @@ export function AlertasView({
             )}
             <p>
               Base local: {initialSaude.totalLicitacoesPncp} licitação(ões)
-              reais do PNCP
-              {initialSaude.totalExemplosSeed > 0
-                ? ` · ${initialSaude.totalExemplosSeed} de exemplo (seed) — rode npm run db:limpar-exemplos -- --confirmar`
-                : ""}
-              .
+              reais do PNCP.
             </p>
             <div className="flex flex-wrap gap-1.5">
               {initialSaude.checkpoints.map((c) => (
